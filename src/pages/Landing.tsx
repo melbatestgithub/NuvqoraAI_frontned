@@ -1,5 +1,5 @@
 
-import { useState } from "react";
+import { useState,useEffect } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import {
   ArrowRight,
@@ -23,7 +23,10 @@ import {
   Database,
   Clock3,
 } from "lucide-react";
-
+const preloadGuestChat = () => {
+  import("./GuestChat");
+};
+import { wakeBackend } from "../api/wakeBackend";
 function Brand() {
   return (
     <Link to="/" className="flex items-center gap-3">
@@ -257,6 +260,9 @@ export default function Landing() {
 
   const closeMenu = () => setMobileMenuOpen(false);
 
+useEffect(() => {
+  wakeBackend();
+}, []);
   return (
     <div className="min-h-screen w-full overflow-hidden bg-white text-slate-900">
       {/* Navigation */}
@@ -291,21 +297,37 @@ export default function Landing() {
             </a>
           </nav>
 
-          <div className="hidden items-center gap-4 lg:flex">
-            <Link
-              to="/login"
-              className="px-4 py-2.5 text-sm font-semibold text-slate-700 transition hover:text-blue-600"
-            >
-              Sign in
-            </Link>
-            <Link
-              to="/register"
-              className="inline-flex items-center gap-2 rounded-xl bg-blue-600 px-5 py-3 text-sm font-semibold text-white shadow-lg shadow-blue-600/20 transition hover:bg-blue-700"
-            >
-              Get started
-              <ArrowRight size={16} />
-            </Link>
-          </div>
+         <div className="hidden items-center gap-3 lg:flex">
+  {/* Chat Now */}
+<button
+  type="button"
+  onMouseEnter={preloadGuestChat}
+  onFocus={preloadGuestChat}
+  onTouchStart={preloadGuestChat}
+  onClick={() => navigate("/guest-chat")}
+  className="inline-flex items-center gap-2 rounded-xl border border-blue-200 bg-blue-50 px-4 py-2.5 text-sm font-semibold text-blue-700 transition hover:border-blue-300 hover:bg-blue-100"
+>
+  <MessageCircle size={17} />
+  Chat Now
+</button>
+
+  {/* Sign In */}
+  <Link
+    to="/login"
+    className="px-4 py-2.5 text-sm font-semibold text-slate-700 transition hover:text-blue-600"
+  >
+    Sign in
+  </Link>
+
+  {/* Get Started */}
+  <Link
+    to="/register"
+    className="inline-flex items-center gap-2 rounded-xl bg-blue-600 px-5 py-3 text-sm font-semibold text-white shadow-lg shadow-blue-600/20 transition hover:bg-blue-700"
+  >
+    Get started
+    <ArrowRight size={16} />
+  </Link>
+</div>
 
           <button
             type="button"

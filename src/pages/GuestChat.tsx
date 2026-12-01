@@ -1,4 +1,3 @@
-
 import {
   useCallback,
   useEffect,
@@ -16,7 +15,6 @@ import {
   Check,
   FileText,
   Loader2,
-
   Plus,
   Paperclip,
   ShieldCheck,
@@ -123,7 +121,9 @@ function AssistantContent({ content }: { content: string }) {
       continue;
     }
 
-    const numberedPattern = /^(?:\d+[\.\)]|Step\s+\d+[:.]?)\s*(.+)$/i;
+    const numberedPattern =
+      /^(?:\d+[\.\)]|Step\s+\d+[:.]?)\s*(.+)$/i;
+
     const numberedMatch = line.match(numberedPattern);
 
     if (numberedMatch) {
@@ -187,6 +187,7 @@ function AssistantContent({ content }: { content: string }) {
           {bullets.map((bullet, bulletIndex) => (
             <li key={bulletIndex} className="flex items-start gap-3">
               <span className="mt-2 h-1.5 w-1.5 shrink-0 rounded-full bg-blue-600" />
+
               <span className="text-sm leading-7 text-slate-700">
                 {bullet}
               </span>
@@ -249,8 +250,8 @@ function WelcomeContent() {
       </p>
 
       <p className="text-sm leading-7 text-slate-700">
-        I'm here to help you with questions, explain information, and guide
-        you through solutions.
+        I'm here to help you with questions, explain information, and
+        guide you through solutions.
       </p>
 
       <p className="text-sm font-medium leading-7 text-slate-800">
@@ -278,10 +279,11 @@ export default function GuestChat() {
   ]);
 
   const [input, setInput] = useState("");
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(false);
   const [sending, setSending] = useState(false);
   const [streaming, setStreaming] = useState(false);
-  const [streamingMessageId, setStreamingMessageId] = useState<string | null>(null);
+  const [streamingMessageId, setStreamingMessageId] =
+    useState<string | null>(null);
   const [initializing, setInitializing] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [uploadedFiles, setUploadedFiles] = useState<string[]>([]);
@@ -290,6 +292,10 @@ export default function GuestChat() {
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+
+  // Prevent multiple session/history initialization requests.
+  const initializationPromiseRef =
+    useRef<Promise<boolean> | null>(null);
 
   const scrollToBottom = useCallback(() => {
     messagesEndRef.current?.scrollIntoView({
@@ -302,67 +308,117 @@ export default function GuestChat() {
     scrollToBottom();
   }, [messages, sending, streaming, scrollToBottom]);
 
-  const initializeChat = useCallback(async () => {
-    try {
-      setLoading(true);
-      setError("");
-
-      const existingToken = sessionStorage.getItem("Nuvqora_guest_token");
-
-      if (!existingToken) {
-        await createGuestSession();
-        setMessages([WELCOME_MESSAGE]);
-        return;
-      }
-
-      try {
-        const history = await getGuestHistory();
-
-        const restoredMessages: ChatMessage[] = history.messages.map(
-          (message: GuestMessage) => ({
-            id: message.id,
-            role: message.role,
-            content: message.content,
-            created_at: message.created_at,
-            sources: message.metadata?.sources ?? message.sources ?? [],
-            rag_used:
-              message.metadata?.rag_used ?? message.rag_used ?? false,
-          })
-        );
-
-        setMessages(
-          restoredMessages.length > 0
-            ? restoredMessages
-            : [WELCOME_MESSAGE]
-        );
-      } catch (historyError) {
-        console.error("Guest history restoration failed:", historyError);
-
-        const status = (
-          historyError as {
-            response?: {
-              status?: number;
-            };
-          }
-        ).response?.status;
-
-        if (status === 401) {
-          // The guest session is invalid or expired.
-          clearGuestSession();
-          await createGuestSession();
-          setMessages([WELCOME_MESSAGE]);
-        } else {
-          throw historyError;
-        }
-      }
-    } catch (err) {
-      console.error("Guest initialization failed:", err);
-      setError("Unable to start your conversation. Please try again.");
-    } finally {
-      setLoading(false);
+  /**
+   * Initializes the guest session in the background.
+   *
+   * This function does NOT block the chat interface from rendering.
+   * It only runs when a session is required.
+   */
+  const initializeChat = useCallback((): Promise<boolean> => {
+    // Reuse an initialization request already in progress.
+    if (initializationPromiseRef.current) {
+      return initializationPromiseRef.current;
     }
+
+    const initialization = (async (): Promise<boolean> => {
+      try {
+        setLoading(true);
+        setError("");
+
+        const existingToken = sessionStorage.getItem(
+          "Nuvqora_guest_token"
+        );
+
+        // First-time visitor: create guest session.
+        if (!existingToken) {
+          await createGuestSession();
+
+          setMessages([WELCOME_MESSAGE]);
+
+          return true;
+        }
+
+        // Existing visitor: restore conversation history.
+        try {
+          const history = await getGuestHistory();
+
+          const restoredMessages: ChatMessage[] =
+            history.messages.map((message: GuestMessage) => ({
+              id: message.id,
+              role: message.role,
+              content: message.content,
+              created_at: message.created_at,
+              sources:
+                message.metadata?.sources ??
+                message.sources ??
+                [],
+              rag_used:
+                message.metadata?.rag_used ??
+                message.rag_used ??
+                false,
+            }));
+
+          setMessages(
+            restoredMessages.length > 0
+              ? restoredMessages
+              : [WELCOME_MESSAGE]
+          );
+
+          return true;
+        } catch (historyError) {
+          console.error(
+            "Guest history restoration failed:",
+            historyError
+          );
+
+          const status = (
+            historyError as {
+              response?: {
+                status?: number;
+              };
+            }
+          ).response?.status;
+
+          // Invalid or expired guest session.
+          if (status === 401) {
+            clearGuestSession();
+
+            await createGuestSession();
+
+            setMessages([WELCOME_MESSAGE]);
+
+            return true;
+          }
+
+          // History is optional.
+          // Do not make the chat unavailable because history failed.
+          setMessages([WELCOME_MESSAGE]);
+
+          return true;
+        }
+      } catch (err) {
+        console.error("Guest initialization failed:", err);
+
+        setError(
+          "Connection is taking longer than expected. You can still write your message."
+        );
+
+        return false;
+      } finally {
+        setLoading(false);
+
+        // Allow retry if initialization failed.
+        initializationPromiseRef.current = null;
+      }
+    })();
+
+    initializationPromiseRef.current = initialization;
+
+    return initialization;
   }, []);
 
+  // Initialize session in the background.
+  // The chat interface is already visible.
   useEffect(() => {
     void initializeChat();
   }, [initializeChat]);
@@ -374,7 +430,6 @@ export default function GuestChat() {
       !message ||
       sending ||
       uploading ||
-      loading ||
       initializing
     ) {
       return;
@@ -391,16 +446,27 @@ export default function GuestChat() {
     let assistantMessageCreated = false;
     let completed = false;
 
-    setMessages((previous) => [
-      ...previous,
-      {
-        id: userMessageId,
-        role: "user",
-        content: message,
-      },
-    ]);
-
     try {
+      // Wait for session initialization only when sending.
+      // The user can already see and use the interface.
+      const sessionReady = await initializeChat();
+
+      if (!sessionReady) {
+        throw new Error(
+          "Unable to connect to Nuvqora. Please try sending your message again."
+        );
+      }
+
+      // Display the user message once the session is ready.
+      setMessages((previous) => [
+        ...previous,
+        {
+          id: userMessageId,
+          role: "user",
+          content: message,
+        },
+      ]);
+
       await streamGuestMessage(message, (event) => {
         switch (event.type) {
           case "start": {
@@ -418,6 +484,7 @@ export default function GuestChat() {
             ]);
 
             setStreamingMessageId(assistantMessageId);
+
             break;
           }
 
@@ -509,17 +576,19 @@ export default function GuestChat() {
       setSending(false);
       setStreaming(false);
       setStreamingMessageId(null);
+
       textareaRef.current?.focus();
     }
   };
 
-  const handleUploadFiles = async (files: FileList | null) => {
+  const handleUploadFiles = async (
+    files: FileList | null
+  ) => {
     if (
       !files ||
       files.length === 0 ||
       uploading ||
       sending ||
-      loading ||
       initializing
     ) {
       return;
@@ -531,6 +600,15 @@ export default function GuestChat() {
     setUploading(true);
 
     try {
+      // Ensure a guest session exists before uploading.
+      const sessionReady = await initializeChat();
+
+      if (!sessionReady) {
+        throw new Error(
+          "Unable to connect to Nuvqora. Please try uploading again."
+        );
+      }
+
       for (const file of selectedFiles) {
         const extension = file.name.split(".").pop()?.toLowerCase();
 
@@ -588,11 +666,20 @@ export default function GuestChat() {
   };
 
   const handleNewChat = async () => {
-    if (sending || uploading || initializing || loading) return;
+    if (sending || uploading || initializing) return;
 
     try {
       setInitializing(true);
       setError("");
+
+      // Ensure session initialization isn't running concurrently.
+      const sessionReady = await initializeChat();
+
+      if (!sessionReady) {
+        throw new Error(
+          "Unable to connect. Please try again."
+        );
+      }
 
       await clearGuestSession();
 
@@ -603,7 +690,10 @@ export default function GuestChat() {
       await createGuestSession();
     } catch (err) {
       console.error("New guest chat failed:", err);
-      setError("Unable to create a new conversation. Please try again.");
+
+      setError(
+        "Unable to create a new conversation. Please try again."
+      );
     } finally {
       setInitializing(false);
     }
@@ -624,7 +714,6 @@ export default function GuestChat() {
 
   return (
     <div className="flex h-[100dvh] min-h-[560px] w-full flex-col overflow-hidden bg-slate-50 text-slate-900">
-
       {/* Header */}
       <header className="relative z-20 flex h-[72px] shrink-0 items-center justify-between border-b border-slate-200 bg-white px-4 sm:px-7 lg:px-10">
         <div className="flex min-w-0 items-center gap-3 sm:gap-4">
@@ -640,12 +729,25 @@ export default function GuestChat() {
 
           <div className="min-w-0">
             <h1 className="text-base font-extrabold tracking-tight text-slate-900">
-              Nuvqora <span className="font-medium text-blue-600">AI</span>
+              Nuvqora{" "}
+              <span className="font-medium text-blue-600">
+                AI
+              </span>
             </h1>
+
             <div className="mt-0.5 flex items-center gap-1.5">
-              <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
+              <span
+                className={`h-1.5 w-1.5 rounded-full ${
+                  loading
+                    ? "animate-pulse bg-amber-400"
+                    : "bg-emerald-500"
+                }`}
+              />
+
               <p className="truncate text-xs text-slate-500">
-                Intelligent customer support
+                {loading
+                  ? "Connecting to assistant..."
+                  : "Intelligent customer support"}
               </p>
             </div>
           </div>
@@ -655,7 +757,7 @@ export default function GuestChat() {
           <button
             type="button"
             onClick={() => void handleNewChat()}
-            disabled={sending || uploading || initializing || loading}
+            disabled={sending || uploading || initializing}
             className="inline-flex h-10 items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 text-sm font-semibold text-slate-600 transition hover:border-blue-200 hover:bg-blue-50 hover:text-blue-700 disabled:cursor-not-allowed disabled:opacity-50 sm:px-4"
           >
             {initializing ? (
@@ -663,7 +765,11 @@ export default function GuestChat() {
             ) : (
               <Plus size={17} />
             )}
-            <span className="hidden sm:inline">New conversation</span>
+
+            <span className="hidden sm:inline">
+              New conversation
+            </span>
+
             <span className="sm:hidden">New</span>
           </button>
 
@@ -671,8 +777,12 @@ export default function GuestChat() {
             to="/register"
             className="inline-flex h-10 items-center justify-center gap-2 rounded-lg bg-blue-600 px-3 text-sm font-semibold text-white shadow-sm transition hover:bg-blue-700 sm:px-5"
           >
-            <span className="hidden sm:inline">Create account</span>
+            <span className="hidden sm:inline">
+              Create account
+            </span>
+
             <span className="sm:hidden">Sign up</span>
+
             <ChevronRight size={15} />
           </Link>
         </div>
@@ -680,13 +790,11 @@ export default function GuestChat() {
 
       {/* Main workspace */}
       <main className="flex min-h-0 flex-1 flex-col">
-
         {/* Conversation */}
         <div className="min-h-0 flex-1 overflow-y-auto">
           <div className="mx-auto min-h-full w-full max-w-[1500px] px-4 py-7 sm:px-7 sm:py-9 lg:px-12 xl:px-16">
-
             {/* Welcome */}
-            {isEmptyConversation && !loading && (
+            {isEmptyConversation && (
               <div className="flex min-h-[500px] flex-col items-center justify-center py-10 text-center">
                 <div className="relative mb-7">
                   <div className="absolute -inset-8 rounded-full bg-blue-100/70 blur-3xl" />
@@ -701,26 +809,39 @@ export default function GuestChat() {
                 </div>
 
                 <div className="mb-5 inline-flex items-center gap-2 rounded-full border border-blue-100 bg-white px-4 py-2">
-                  <span className="h-2 w-2 rounded-full bg-emerald-500" />
+                  <span
+                    className={`h-2 w-2 rounded-full ${
+                      loading
+                        ? "animate-pulse bg-amber-400"
+                        : "bg-emerald-500"
+                    }`}
+                  />
+
                   <span className="text-[11px] font-bold uppercase tracking-[0.15em] text-blue-700">
-                    Nuvqora AI Assistant
+                    {loading
+                      ? "Connecting to Nuvqora"
+                      : "Nuvqora AI Assistant"}
                   </span>
                 </div>
 
                 <h2 className="max-w-2xl text-3xl font-extrabold leading-tight tracking-tight text-slate-950 sm:text-5xl">
                   How can we help you
-                  <span className="block text-blue-600">today?</span>
+                  <span className="block text-blue-600">
+                    today?
+                  </span>
                 </h2>
 
                 <p className="mt-5 max-w-xl text-sm leading-7 text-slate-500 sm:text-base sm:leading-8">
-                  Ask a question, explore business information, or get
-                  guidance from Nuvqora. Start a conversation and discover
-                  a smarter way to access customer support.
+                  Ask a question, explore business information, or
+                  get guidance from Nuvqora. Start a conversation
+                  and discover a smarter way to access customer
+                  support.
                 </p>
 
                 <div className="mt-11 w-full max-w-4xl">
                   <div className="mb-4 flex items-center justify-center gap-2">
                     <Sparkles size={15} className="text-blue-600" />
+
                     <span className="text-xs font-bold uppercase tracking-wider text-slate-500">
                       Suggested questions
                     </span>
@@ -735,7 +856,7 @@ export default function GuestChat() {
                           key={item.title}
                           type="button"
                           onClick={() => void handleSend(item.message)}
-                          disabled={sending || uploading || loading}
+                          disabled={sending || uploading}
                           className="group rounded-xl border border-slate-200 bg-white p-5 text-left transition duration-200 hover:-translate-y-1 hover:border-blue-300 hover:shadow-lg hover:shadow-blue-900/5 disabled:cursor-not-allowed disabled:opacity-50 sm:p-6"
                         >
                           <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-blue-50 text-blue-600 transition group-hover:bg-blue-600 group-hover:text-white">
@@ -765,10 +886,12 @@ export default function GuestChat() {
                     <ShieldCheck size={15} className="text-emerald-600" />
                     Secure guest session
                   </span>
+
                   <span className="flex items-center gap-2">
                     <Zap size={15} className="text-blue-600" />
                     AI-powered assistance
                   </span>
+
                   <span className="flex items-center gap-2">
                     <BookOpen size={15} className="text-blue-600" />
                     Knowledge-based answers
@@ -777,23 +900,8 @@ export default function GuestChat() {
               </div>
             )}
 
-            {/* Loading */}
-            {loading && (
-              <div className="flex min-h-[450px] flex-col items-center justify-center">
-                <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-blue-600 text-white shadow-lg shadow-blue-600/20">
-                  <Loader2 size={27} className="animate-spin" />
-                </div>
-                <p className="mt-5 text-sm font-semibold text-slate-700">
-                  Preparing your conversation
-                </p>
-                <p className="mt-2 text-xs text-slate-400">
-                  Please wait while we connect you to Nuvqora.
-                </p>
-              </div>
-            )}
-
             {/* Messages */}
-            {!loading && !isEmptyConversation && (
+            {!isEmptyConversation && (
               <div className="mx-auto w-full max-w-5xl space-y-8 pb-8">
                 {messages.map((message) => {
                   const isUser = message.role === "user";
@@ -919,6 +1027,7 @@ export default function GuestChat() {
         {error && (
           <div className="mx-auto mb-3 flex w-[calc(100%-2rem)] max-w-5xl items-center justify-between gap-3 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
             <p>{error}</p>
+
             <button
               type="button"
               onClick={() => setError("")}
@@ -933,7 +1042,6 @@ export default function GuestChat() {
         {/* Composer area */}
         <section className="shrink-0 border-t border-slate-200 bg-white px-4 pb-4 pt-4 sm:px-7 sm:pb-5">
           <div className="mx-auto w-full max-w-5xl">
-
             {/* Uploaded documents */}
             {uploadedFiles.length > 0 && (
               <div className="mb-3 flex flex-wrap gap-2">
@@ -944,9 +1052,11 @@ export default function GuestChat() {
                     className="inline-flex max-w-full items-center gap-2 rounded-lg border border-emerald-100 bg-emerald-50 px-3 py-2 text-xs font-medium text-emerald-700"
                   >
                     <FileText size={14} className="shrink-0" />
+
                     <span className="max-w-[220px] truncate">
                       {filename}
                     </span>
+
                     <Check size={13} className="shrink-0" />
                   </div>
                 ))}
@@ -956,11 +1066,16 @@ export default function GuestChat() {
             {/* Upload status */}
             {uploading && (
               <div className="mb-3 flex items-center gap-3 rounded-lg border border-blue-100 bg-blue-50 px-4 py-3">
-                <Loader2 size={17} className="animate-spin text-blue-600" />
+                <Loader2
+                  size={17}
+                  className="animate-spin text-blue-600"
+                />
+
                 <div>
                   <p className="text-xs font-semibold text-blue-800">
                     Processing your documents
                   </p>
+
                   <p className="mt-0.5 text-[11px] text-blue-600">
                     Please wait while Nuvqora prepares your knowledge.
                   </p>
@@ -981,7 +1096,7 @@ export default function GuestChat() {
                 value={input}
                 onChange={(event) => setInput(event.target.value)}
                 onKeyDown={handleKeyDown}
-                disabled={loading || sending || uploading || initializing}
+                disabled={sending || uploading || initializing}
                 placeholder="Write your message to Nuvqora..."
                 rows={2}
                 maxLength={10000}
@@ -990,11 +1105,18 @@ export default function GuestChat() {
 
               <div className="flex items-center justify-between gap-3 border-t border-slate-100 px-3 py-2.5 sm:px-4">
                 <div className="flex min-w-0 items-center gap-2 text-xs text-slate-400">
-                  <ShieldCheck size={15} className="shrink-0 text-emerald-600" />
+                  <ShieldCheck
+                    size={15}
+                    className="shrink-0 text-emerald-600"
+                  />
+
                   <span className="hidden sm:inline">
                     Your guest conversation is private
                   </span>
-                  <span className="sm:hidden">Private session</span>
+
+                  <span className="sm:hidden">
+                    Private session
+                  </span>
                 </div>
 
                 <div className="flex shrink-0 items-center gap-2">
@@ -1008,9 +1130,7 @@ export default function GuestChat() {
                     accept=".pdf,.txt,application/pdf,text/plain"
                     multiple
                     className="hidden"
-                    disabled={
-                      loading || sending || uploading || initializing
-                    }
+                    disabled={sending || uploading || initializing}
                     onChange={(event) =>
                       void handleUploadFiles(event.target.files)
                     }
@@ -1019,15 +1139,16 @@ export default function GuestChat() {
                   <button
                     type="button"
                     onClick={() => fileInputRef.current?.click()}
-                    disabled={
-                      loading || sending || uploading || initializing
-                    }
+                    disabled={sending || uploading || initializing}
                     title="Attach PDF or TXT documents (maximum 15 MB each)"
                     aria-label="Attach documents"
                     className="flex h-10 items-center gap-2 rounded-lg px-3 text-sm font-medium text-slate-500 transition hover:bg-blue-50 hover:text-blue-700 disabled:cursor-not-allowed disabled:opacity-50"
                   >
                     <Paperclip size={18} />
-                    <span className="hidden sm:inline">Attach</span>
+
+                    <span className="hidden sm:inline">
+                      Attach
+                    </span>
                   </button>
 
                   <button
@@ -1036,14 +1157,16 @@ export default function GuestChat() {
                       !input.trim() ||
                       sending ||
                       uploading ||
-                      loading ||
                       initializing
                     }
                     aria-label="Send message"
                     className="flex h-10 w-10 items-center justify-center rounded-lg bg-blue-600 text-white shadow-sm transition hover:bg-blue-700 disabled:cursor-not-allowed disabled:bg-slate-200 disabled:text-slate-400 disabled:shadow-none"
                   >
                     {sending ? (
-                      <Loader2 size={19} className="animate-spin" />
+                      <Loader2
+                        size={19}
+                        className="animate-spin"
+                      />
                     ) : (
                       <ArrowUp size={20} />
                     )}
@@ -1055,9 +1178,9 @@ export default function GuestChat() {
             {/* Composer footer */}
             <div className="mt-3 flex flex-col items-center justify-between gap-1.5 text-center sm:flex-row">
               <p className="text-[10px] text-slate-400">
-                PDF and TXT supported · Maximum 15 MB per document · Enter to send
+                PDF and TXT supported · Maximum 15 MB per document ·
+                Enter to send
               </p>
-
             </div>
           </div>
         </section>
